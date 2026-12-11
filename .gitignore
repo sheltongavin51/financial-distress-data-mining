@@ -1,20 +1,22 @@
-# Python
-__pycache__/
-*.py[cod]
+# Virtual environments & Python caches
 .venv/
 venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Raw dataset files (keep local data out of repo)
+data/*.csv
+!data/README*
+
+# Environment secrets
 .env
+.env.*
 
-# Jupyter
-.ipynb_checkpoints/
-
-# Local data and generated artifacts (keep directory placeholders)
-data/*
-!data/README.md
-!data/.gitkeep
-outputs/*
-!outputs/.gitkeep
-outputs/figures/*
-!outputs/figures/.gitkeep
-outputs/tables/*
-!outputs/tables/.gitkeep
+# macOS & VS Code clutter
+.DS_Store
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
