@@ -1,108 +1,108 @@
-"""Train baseline classifiers with a held-out test set."""
-
-from __future__ import annotations
-
-import argparse
 from pathlib import Path
-
-import joblib
 import pandas as pd
-from imblearn.over_sampling import RandomOverSampler
-from imblearn.pipeline import Pipeline
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import (
+    average_precision_score,
+    roc_auc_score,
+    f1_score,
+    precision_score,
+    recall_score,
+)
+from xgboost import XGBClassifier
+from lightgbm import LGBMClassifier
 
-from src.data_prep import load_dataset, make_preprocessor, split_data
-from src.evaluate import binary_metrics, save_curves, save_metrics
-
-
-def build_pipeline(X: pd.DataFrame, model, resampling: str, random_state: int) -> Pipeline:
-    sampler = "passthrough"
-    if resampling == "random-over":
-        sampler = RandomOverSampler(random_state=random_state)
-    return Pipeline(
-        [
-            ("preprocess", make_preprocessor(X)),
-            ("resample", sampler),
-            ("model", model),
-        ]
-    )
+from src.data_prep import load_and_split_data
 
 
-def train(args: argparse.Namespace) -> dict[str, float]:
-    X, y = load_dataset(args.data, args.target)
-    splits = split_data(
-        X,
-        y,
-        test_size=args.test_size,
-        validation_size=args.validation_size,
-        random_state=args.random_state,
-    )
-    candidates = {
-        "logistic_regression": LogisticRegression(
-            max_iter=2000, class_weight="balanced", random_state=args.random_state
-        ),
-        "random_forest": RandomForestClassifier(
-            n_estimators=300,
-            class_weight="balanced_subsample",
-            n_jobs=-1,
-            random_state=args.random_state,
-        ),
+def evaluate_models(output_csv: str = "outputs/tables/baseline_results.csv"):
+    X_train, X_test, y_train, y_test = load_and_split_data()
+
+    neg_count = (y_train == 0).sum()
+    pos_count = (y_train == 1).sum()
+    scale_pos = neg_count / pos_count
+
+    models = {
+        "Logistic Regression (Unweighted)": Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
+            ("clf", LogisticRegression(max_iter=1000, random_state=42)),
+        ]),
+        "Logistic Regression (Balanced)": Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
+            ("clf", LogisticRegression(max_iter=1000, class_weight="balanced", random_state=42)),
+        ]),
+        "Decision Tree (Balanced)": Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("clf", DecisionTreeClassifier(max_depth=6, class_weight="balanced", random_state=42)),
+        ]),
+        "Random Forest (Balanced)": Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("clf", RandomForestClassifier(
+                n_estimators=300,
+                class_weight="balanced_subsample",
+                random_state=42,
+                n_jobs=-1,
+            )),
+        ]),
+        "XGBoost (Weighted)": Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("clf", XGBClassifier(
+                n_estimators=300,
+                max_depth=4,
+                learning_rate=0.05,
+                subsample=0.8,
+                colsample_bytree=0.8,
+                scale_pos_weight=scale_pos,
+                eval_metric="aucpr",
+                random_state=42,
+                n_jobs=-1,
+            )),
+        ]),
+        "LightGBM (Weighted)": Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("clf", LGBMClassifier(
+                n_estimators=300,
+                learning_rate=0.05,
+                scale_pos_weight=scale_pos,
+                random_state=42,
+                verbose=-1,
+                n_jobs=-1,
+            )),
+        ]),
     }
 
-    validation_rows = []
-    best_name = None
-    best_score = float("-inf")
-    for name, estimator in candidates.items():
-        pipeline = build_pipeline(splits["X_train"], estimator, args.resampling, args.random_state)
-        pipeline.fit(splits["X_train"], splits["y_train"])
-        positive_index = list(pipeline.named_steps["model"].classes_).index(1)
-        scores = pipeline.predict_proba(splits["X_validation"])[:, positive_index]
-        score = average_precision_score(splits["y_validation"], scores)
-        validation_rows.append({"model": name, "average_precision": score})
-        if score > best_score:
-            best_name, best_score = name, score
+    rows = []
+    for name, pipeline in models.items():
+        pipeline.fit(X_train, y_train)
+        y_prob = pipeline.predict_proba(X_test)[:, 1]
+        y_pred = (y_prob >= 0.5).astype(int)
 
-    output = Path(args.output_dir)
-    (output / "tables").mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(validation_rows).to_csv(output / "tables" / "validation_model_comparison.csv", index=False)
+        rows.append({
+            "Model": name,
+            "PR-AUC": round(average_precision_score(y_test, y_prob), 4),
+            "ROC-AUC": round(roc_auc_score(y_test, y_prob), 4),
+            "F1": round(f1_score(y_test, y_pred, zero_division=0), 4),
+            "Precision": round(precision_score(y_test, y_pred, zero_division=0), 4),
+            "Recall": round(recall_score(y_test, y_pred, zero_division=0), 4),
+        })
 
-    final_X = pd.concat([splits["X_train"], splits["X_validation"]])
-    final_y = pd.concat([splits["y_train"], splits["y_validation"]])
-    final_model = build_pipeline(final_X, candidates[best_name], args.resampling, args.random_state)
-    final_model.fit(final_X, final_y)
-    positive_index = list(final_model.named_steps["model"].classes_).index(1)
-    test_scores = final_model.predict_proba(splits["X_test"])[:, positive_index]
-    test_predictions = (test_scores >= args.threshold).astype(int)
-    metrics = binary_metrics(splits["y_test"], test_predictions, test_scores)
-    metrics["selected_model"] = best_name
-    metrics["decision_threshold"] = args.threshold
+    results_df = pd.DataFrame(rows).sort_values(by="PR-AUC", ascending=False)
+    print("\n=== Baseline & Imbalance-Aware Model Comparison ===")
+    print(results_df.to_string(index=False))
 
-    (output / "figures").mkdir(parents=True, exist_ok=True)
-    save_metrics(metrics, output / "tables" / "test_metrics.csv")
-    save_curves(splits["y_test"], test_scores, output / "figures")
-    joblib.dump(final_model, output / "model.joblib")
-    print(f"Selected {best_name} by validation average precision ({best_score:.4f}).")
-    print(pd.Series(metrics).to_string())
-    return metrics
+    out_path = Path(output_csv)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    results_df.to_csv(out_path, index=False)
+    print(f"\nSaved results table to {out_path}")
 
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", default="data/financial_distress.csv", help="Input CSV path.")
-    parser.add_argument("--target", default="distress", help="Binary target column (1 = distressed).")
-    parser.add_argument("--output-dir", default="outputs", help="Directory for models, tables, and figures.")
-    parser.add_argument("--test-size", type=float, default=0.2, help="Overall test fraction.")
-    parser.add_argument("--validation-size", type=float, default=0.2, help="Overall validation fraction.")
-    parser.add_argument("--random-state", type=int, default=42)
-    parser.add_argument("--threshold", type=float, default=0.5, help="Classification threshold for class 1.")
-    parser.add_argument("--resampling", choices=("none", "random-over"), default="none")
-    args = parser.parse_args()
-    if not 0 < args.threshold < 1:
-        parser.error("--threshold must be strictly between 0 and 1.")
-    return args
+    return results_df
 
 
 if __name__ == "__main__":
-    train(parse_args())
+    evaluate_models()
