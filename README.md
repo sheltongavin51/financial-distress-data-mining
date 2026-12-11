@@ -1,13 +1,12 @@
 # Financial Distress Data Mining
 
-A starter project for exploring and predicting financial distress from tabular company data. It includes a leak-aware train/validation/test workflow, preprocessing, baseline classifiers, evaluation plots, and notebook outlines.
+A  project for exploring and predicting financial issues from tabular company data. It includes a leak-aware train/validation/test workflow, preprocessing, baseline classifiers, and evaluation plots.
 
 ## Project layout
 
 ```text
 financial-distress-data-mining/
 ├── data/                 # Local datasets (not committed)
-├── notebooks/            # EDA and modeling notebooks
 ├── src/                  # Reusable preprocessing, feature, training, evaluation code
 └── outputs/              # Generated figures, tables, and model artifact
 ```
@@ -16,7 +15,7 @@ See [`data/README.md`](data/README.md) before adding data. The starter CLI expec
 
 ## Setup
 
-Python 3.10+ is recommended.
+Python 3.10+.
 
 ```bash
 python -m venv .venv
