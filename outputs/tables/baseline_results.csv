@@ -1,0 +1,7 @@
+Model,PR-AUC,ROC-AUC,F1,Precision,Recall
+LightGBM (Weighted),0.579,0.9545,0.5333,0.6452,0.4545
+Random Forest (Balanced),0.5104,0.9477,0.2857,0.6667,0.1818
+XGBoost (Weighted),0.4572,0.9526,0.4583,0.4231,0.5
+LogReg (Balanced),0.319,0.9171,0.3025,0.1856,0.8182
+LogReg (Unweighted),0.2457,0.8523,0.1875,0.3,0.1364
+Decision Tree (Balanced),0.1965,0.808,0.355,0.24,0.6818
